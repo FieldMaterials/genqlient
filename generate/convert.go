@@ -298,10 +298,6 @@ func (g *generator) convertType(
 		}
 	}
 
-	if !typ.NonNull {
-		goTyp = &goPointerType{goTyp}
-	}
-
 	return goTyp, nil
 }
 
@@ -479,6 +475,16 @@ func (g *generator) convertDefinition(
 				return nil, err
 			}
 
+			// For non-null list fields with a GraphQL default value, auto-apply omitempty.
+			// Go nil slices serialize to JSON null, violating the non-null constraint.
+			// Omitting the key entirely lets the server apply the GraphQL default instead.
+			omitempty := fieldOptions.GetOmitempty()
+			if !omitempty && field.Type.Elem != nil && field.Type.NonNull &&
+				field.DefaultValue != nil &&
+				(fieldOptions.Omitempty == nil || *fieldOptions.Omitempty) {
+				omitempty = true
+			}
+
 			if !g.Config.StructReferences {
 				// Only do this validation when StructReferences are not used, as that can generate types that would not
 				// pass these validations. See https://github.com/Khan/genqlient/issues/342
@@ -488,7 +494,7 @@ func (g *generator) convertDefinition(
 				// (which can therefore currently send invalid graphQL value - e.g. `null` for [String!]!).
 				// And does not protect against custom MarshalJSON.
 				_, isPointer := fieldGoType.(*goPointerType)
-				if field.Type.NonNull && isPointer && !fieldOptions.GetOmitempty() {
+				if field.Type.NonNull && isPointer && !omitempty {
 					return nil, errorf(pos, "pointer on non-null input field can only be used together with omitempty: %s.%s", name, field.Name)
 				}
 
@@ -503,7 +509,7 @@ func (g *generator) convertDefinition(
 				JSONName:    field.Name,
 				GraphQLName: field.Name,
 				Description: field.Description,
-				Omitempty:   fieldOptions.GetOmitempty(),
+				Omitempty:   omitempty,
 			}
 		}
 		return goType, nil
